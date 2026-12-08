@@ -1,6 +1,10 @@
 import { CodexChatHost } from '../main/adapters/codex-chat';
 import { hasStructuredTransport, sessionCapability } from '../shared/session-capabilities';
 import fs from 'node:fs';
+import os from 'node:os';
+import { localFolder } from './gateway-policy';
+import { provisionWorktree, sessionCheckout } from '../main/worktrees';
+import type { AgentLoginResult, SessionIsolation } from '../shared/types';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -63,6 +67,7 @@ import { approvalCardFor } from '../main/adapters/interactive-tools';
 import { validateChatAttachments } from '../main/chat-attachments';
 import { promptWithAttachments } from '../shared/chat-attachments';
 import { readLocalImage } from '../main/local-image';
+import { browseFolders } from '../main/workspace';
 import { ChatQueue } from './chat-queue';
 import { UploadSpool } from './upload-spool';
 import { inspectProcessTree } from '../main/process-tree';
@@ -683,6 +688,43 @@ export function createFabric(opts: { userDataDir: string }): Fabric {
     );
   }
 
+  const hostLogins = new Set<ManagedAgent>();
+
+  async function startAgentLogin(id: string, phone: boolean): Promise<AgentLoginResult> {
+    const session = ptys.get(id);
+    if (!session || session.origin === 'monitored' || session.agent === 'shell') {
+      throw new Error('Sign-in requires an agent session started by Sertum.');
+    }
+    if (session.agent === 'codex') {
+      const result = await codex.request('account/login/start', {
+        type: phone ? 'chatgptDeviceCode' : 'chatgpt',
+      }) as { authUrl?: string; verificationUrl?: string; userCode?: string };
+      const url = phone ? result.verificationUrl : result.authUrl;
+      if (!url || (phone && !result.userCode) || new URL(url).protocol !== 'https:') {
+        throw new Error('Codex did not provide a sign-in link.');
+      }
+      return { kind: 'browser', url, code: phone ? result.userCode : undefined };
+    }
+
+    const agent = session.agent;
+    const command = resolvedCommand(agent);
+    if (!command) throw new Error('The agent CLI could not be found on the PC.');
+    if (hostLogins.has(agent)) throw new Error('Sign-in is already running on the PC.');
+    hostLogins.add(agent);
+    const args = agent === 'claude' ? ['auth', 'login'] : ['login', '--oauth'];
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(command, args, {
+        cwd: os.homedir(), env: agentSafeEnv(), timeout: 5 * 60_000, windowsHide: true,
+      }, (error) => {
+        hostLogins.delete(agent);
+        if (error && !child.pid) reject(new Error('Could not launch the agent sign-in CLI.'));
+      });
+      child.once('spawn', resolve);
+      child.stdin?.end();
+    });
+    return { kind: 'host' };
+  }
+
   function runClaude(
     command: string,
     args: string[],
@@ -1213,6 +1255,28 @@ export function createFabric(opts: { userDataDir: string }): Fabric {
     },
 
     'session/create': (spec: Partial<SessionSpec>) => createSession(spec),
+    'session/create-isolated': async (spec: Partial<SessionSpec> & { isolation: SessionIsolation }) => {
+      const cwd = localFolder(await fs.promises.realpath(localFolder(spec.cwd)));
+      if (spec.isolation.kind === 'existing') {
+        const checkout = await sessionCheckout(cwd);
+        const selected = localFolder(spec.isolation.path);
+        const entry = checkout?.worktrees.find((tree) => path.resolve(tree.path) === selected);
+        if (!entry) throw new Error('Choose an existing worktree from this repository.');
+        return createSession({ ...spec, cwd: localFolder(await fs.promises.realpath(entry.path)) });
+      }
+      const result = await provisionWorktree(cwd, spec.isolation.branch, { base: 'fresh', skipHooks: true });
+      if (!result.ok || !result.path) throw new Error(result.reason ?? 'Could not create that worktree.');
+      return createSession({ ...spec, cwd: result.path });
+    },
+    'session/checkout': async (cwd: string) =>
+      sessionCheckout(localFolder(await fs.promises.realpath(localFolder(cwd)))),
+    'folder/list': browseFolders,
+    'agent/availability': () => ({
+      claude: binaryFound('claude'),
+      codex: binaryFound('codex'),
+      grok: binaryFound('grok'),
+    }),
+    'agent/login': (p: { id: string; phone?: boolean }) => startAgentLogin(p.id, p.phone === true),
     'session/list': () => ptys.list(),
     'session/diagnostics': async (id: string): Promise<SessionDiagnostics> => {
       const session = ptys.get(id);

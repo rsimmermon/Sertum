@@ -117,6 +117,12 @@ source of project configuration.
 
 ## Owned Codex conversations
 
+The session composer handles `/login` as an account action. The generated
+Codex app-server schema exposes `account/login/start` with `chatgpt` for
+desktop browser OAuth and `chatgptDeviceCode` for a phone. The host returns
+the authorization URL or verification URL and one-time code. Claude and
+Grok use their installed CLIs' native browser sign-in on the host.
+
 `main/adapters/codex-chat.ts` owns `thread/start` and `turn/start` on the
 private app-server. The response supplies the exact thread id, model and
 transcript path; no cwd matching or terminal parsing is involved. The registry

@@ -104,6 +104,7 @@ export function makeBridge(fleet: Fleet): {
     },
     submitChatMessage: (id, text, attachments) => forSession(id, 'chat/submit', { id, text, attachments }),
     removeQueuedMessage: (id, messageId) => forSession(id, 'chat/queue-remove', { id, messageId }),
+    startAgentLogin: (id) => forSession(id, 'agent/login', id),
     listMcpServers: (id) => forSession(id, 'mcp/list', id),
     manageMcpServer: (id, name, action) =>
       forSession(id, 'mcp/action', { id, name, action }),

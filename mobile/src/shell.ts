@@ -1,3 +1,4 @@
+import { SESSION_AGENTS, sessionAgentChoices, type AgentAvailability } from '@desktop/renderer/session-agent-choices';
 import { agentIcon } from '@desktop/renderer/agent-icon';
 import { ChatPane } from '@desktop/renderer/chat-pane';
 import { closeSessionMenu } from '@desktop/renderer/session-menu';
@@ -6,6 +7,9 @@ import type {
   AgentKind,
   CapabilityAnswer,
   PendingApproval,
+  FolderListing,
+  SessionCheckout,
+  SessionIsolation,
   SertumApi,
   SessionSnapshot,
   SessionStatus,
@@ -33,7 +37,6 @@ const STATUS_WORD: Record<SessionStatus, string> = {
 const STATUS_RANK: Record<SessionStatus, number> = {
   'needs-input': 0, attention: 1, working: 2, idle: 3, done: 4,
 };
-const START_AGENTS: Array<[AgentKind, string]> = [['claude', 'Claude'], ['codex', 'Codex'], ['grok', 'Grok']];
 
 /** Which screen is showing. The back button walks these, through the WebView's history. */
 type View = { kind: 'list' } | { kind: 'chat'; id: string } | { kind: 'pcs' } | { kind: 'pair' };
@@ -313,8 +316,10 @@ export function startShell(host: HTMLElement, fleet: Fleet, api: SertumApi): voi
     const connected = members.filter((m) => m.connection.state.kind === 'connected');
     const last = fleet.get(readJson<string>(LAST_PC_KEY, ''));
     let chosen: Member = (last && connected.includes(last) ? last : connected[0]) ?? last ?? members[0];
-    let agent: AgentKind = 'claude';
+    let agent: AgentKind | null = 'claude';
     openSheet('New session', (body) => {
+      const fields = el('fieldset', 'phone-session-fields');
+      body.append(fields);
       if (members.length > 1) {
         const pcs = el('div', 'phone-chips phone-chips-wrap');
         const pcButtons = members.map((member) => {
@@ -328,48 +333,161 @@ export function startShell(host: HTMLElement, fleet: Fleet, api: SertumApi): voi
           pcs.append(chip);
           return chip;
         });
-        body.append(el('label', 'phone-label', 'PC'), pcs);
+        fields.append(el('label', 'phone-label', 'PC'), pcs);
       }
 
-      const chips = el('div', 'phone-chips');
-      const agentButtons = START_AGENTS.map(([id, label]) => {
-        const chip = button(label, 'phone-chip', () => {
-          agent = id;
-          for (const other of agentButtons) other.classList.toggle('on', other === chip);
-        });
-        chip.classList.toggle('on', id === agent);
-        chip.prepend(agentIcon(id));
-        chips.append(chip);
-        return chip;
-      });
-      body.append(el('label', 'phone-label', 'Agent'), chips);
+      const agents = sessionAgentChoices(SESSION_AGENTS, () => agent, (picked) => { agent = picked; });
+      fields.append(el('label', 'phone-label', 'Agent'), agents.element);
 
       const folderLabel = el('label', 'phone-label');
       const input = el('input', 'phone-input');
-      input.placeholder = 'D:\\source\\repos\\project';
+      input.placeholder = 'Full folder path';
       input.autocapitalize = 'off';
       const list = el('div', 'phone-folders');
-      body.append(folderLabel, input, list);
-      /** Each PC has its own folders, so the list follows the PC chosen. */
+      const browser = el('div', 'phone-folders');
+      browser.hidden = true;
+
+      const isolation = el('select', 'phone-input');
+      isolation.setAttribute('aria-label', 'Worktree isolation');
+      const checkoutOption = new Option('Selected folder', 'checkout');
+      const newOption = new Option('New worktree', 'new');
+      const existingOption = new Option('Existing worktree', 'existing');
+      isolation.append(checkoutOption, newOption, existingOption);
+      const branch = el('input', 'phone-input');
+      branch.placeholder = 'Branch name';
+      branch.setAttribute('aria-label', 'New worktree branch');
+      branch.autocapitalize = 'off';
+      const existing = el('select', 'phone-input');
+      existing.setAttribute('aria-label', 'Existing worktree');
+      const gitNote = el('div', 'phone-note');
+      let checkout: SessionCheckout | null = null;
+      let checkoutRequest = 0;
+      let browseRequest = 0;
+      let pcRequest = 0;
+
+      function drawIsolation(): void {
+        newOption.disabled = !checkout;
+        existingOption.disabled = !checkout?.worktrees.length;
+        if (isolation.selectedOptions[0]?.disabled) isolation.value = 'checkout';
+        branch.hidden = isolation.value !== 'new';
+        existing.hidden = isolation.value !== 'existing';
+      }
+
+      async function inspect(): Promise<void> {
+        const request = ++checkoutRequest;
+        const cwd = input.value.trim();
+        checkout = null;
+        drawIsolation();
+        existing.replaceChildren();
+        gitNote.textContent = '';
+        if (!cwd) return;
+        try {
+          const result = await fleet.callOn<SessionCheckout | null>(chosen.pc.id, 'session/checkout', cwd);
+          if (request !== checkoutRequest) return;
+          checkout = result;
+          existing.replaceChildren(...(result?.worktrees ?? []).map((tree) =>
+            new Option(tree.branch ? tree.branch + ' · ' + tree.path : tree.path, tree.path)));
+          if (result) checkoutOption.textContent = 'Selected checkout';
+          drawIsolation();
+        } catch (error) {
+          if (request === checkoutRequest) gitNote.textContent = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      function pickFolder(folder: string): void {
+        input.value = folder;
+        browser.hidden = true;
+        ++browseRequest;
+        checkoutOption.textContent = 'Selected folder';
+        isolation.value = 'checkout';
+        branch.value = '';
+        void inspect();
+      }
+
+      async function browse(folder: string | null): Promise<void> {
+        const request = ++browseRequest;
+        browser.hidden = false;
+        browser.replaceChildren(el('div', 'phone-note', 'Reading folders…'));
+        try {
+          const result = await fleet.callOn<FolderListing>(chosen.pc.id, 'folder/list', folder);
+          if (request !== browseRequest) return;
+          browser.replaceChildren();
+          if (result.path) {
+            const current = result.path;
+            browser.append(
+              el('div', 'phone-note', current),
+              button('Locations', 'phone-folder', () => void browse(null)),
+              ...(result.parent ? [button('Up one folder', 'phone-folder', () => void browse(result.parent))] : []),
+              button('Use this folder', 'phone-folder', () => pickFolder(current)),
+            );
+          }
+          for (const child of result.directories) {
+            browser.append(button(child.name, 'phone-folder', () => void browse(child.path)));
+          }
+        } catch (error) {
+          if (request !== browseRequest) return;
+          browser.replaceChildren(
+            el('div', 'phone-note', error instanceof Error ? error.message : String(error)),
+            button('Locations', 'phone-folder', () => void browse(null)),
+          );
+        }
+      }
+
+      input.setAttribute('aria-label', 'Folder on paired PC');
+      input.oninput = () => {
+        checkout = null;
+        ++checkoutRequest;
+        checkoutOption.textContent = 'Selected folder';
+        drawIsolation();
+        gitNote.textContent = '';
+      };
+      input.onchange = () => void inspect();
+      isolation.onchange = drawIsolation;
+      fields.append(
+        folderLabel, input, button('Browse PC folders', 'btn ghost', () => void browse(input.value.trim() || null)),
+        browser, list, el('label', 'phone-label', 'Isolation'), isolation, branch, existing, gitNote,
+      );
+
       function drawFolders(): void {
+        const request = ++pcRequest;
         const folders = readJson<string[]>(foldersKey(chosen.pc.id), []);
-        folderLabel.textContent = `Folder on ${chosen.pc.name}`;
-        input.value = folders[0] ?? '';
-        list.replaceChildren(...folders.map((folder) => button(folder, 'phone-folder', () => { input.value = folder; })));
+        folderLabel.textContent = 'Folder on ' + chosen.pc.name;
+        pickFolder(folders[0] ?? '');
+        list.replaceChildren(...folders.map((folder) => button(folder, 'phone-folder', () => pickFolder(folder))));
         list.hidden = !folders.length;
+        agent ??= 'claude';
+        agents.setAvailability({});
+        void fleet.callOn<AgentAvailability>(chosen.pc.id, 'agent/availability').then((availability) => {
+          if (request !== pcRequest) return;
+          if (SESSION_AGENTS.every((kind) => availability[kind] === false)) agent = null;
+          agents.setAvailability(availability);
+        }).catch(() => { /* Availability is unknown for this PC. */ });
       }
       drawFolders();
 
       const said = el('div', 'phone-note');
       const start = button('Start', 'btn primary', async () => {
+        if (!agent) {
+          said.textContent = 'Choose an agent. Show all lists CLIs the PC could not detect.';
+          return;
+        }
+        const selectedIsolation: SessionIsolation | undefined = isolation.value === 'new'
+          ? { kind: 'new', branch: branch.value.trim() }
+          : isolation.value === 'existing' ? { kind: 'existing', path: existing.value } : undefined;
+        if (selectedIsolation?.kind === 'new' && !selectedIsolation.branch) {
+          said.textContent = 'Enter a branch name for the new worktree.';
+          branch.focus();
+          return;
+        }
         start.disabled = true;
+        fields.disabled = true;
         said.textContent = 'Starting…';
         try {
           // Named as the desktop's new-session dialog names one, after its folder.
           const cwd = input.value.trim();
           const label = cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
           const pcId = chosen.pc.id;
-          const made = await fleet.createSession(pcId, { agent, cwd, label });
+          const made = await fleet.createSession(pcId, { agent, cwd, label, isolation: selectedIsolation });
           sessions.set(made.id, made);
           rememberSessions();
           writeJson(LAST_PC_KEY, pcId);
@@ -379,6 +497,7 @@ export function startShell(host: HTMLElement, fleet: Fleet, api: SertumApi): voi
         } catch (err) {
           said.textContent = err instanceof Error ? err.message : String(err);
           start.disabled = false;
+          fields.disabled = false;
         }
       });
       const row = el('div', 'phone-actions');

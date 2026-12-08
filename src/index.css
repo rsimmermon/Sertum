@@ -991,33 +991,6 @@ textarea.field:focus { outline: none; border-color: var(--accent); }
 }
 .sb-row.active .activity { color: var(--ink-2); }
 
-.sidebar-new-split { display: flex; margin: 8px; }
-.sidebar-new-split .sidebar-new {
-  margin: 0;
-  flex: 1;
-  border-right-width: 0;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-.sidebar-new-caret {
-  width: 28px;
-  flex: none;
-  border: 1px dashed var(--line);
-  border-top-right-radius: 6px;
-  border-bottom-right-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: var(--size-list);
-  line-height: 1;
-  cursor: default;
-}
-.sidebar-new-caret:hover { border-color: var(--accent); color: var(--accent); }
-.sidebar-new-caret:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* Hovering either half lights both, so the pair reads as one control. */
-.sidebar-new-split:hover .sidebar-new,
-.sidebar-new-split:hover .sidebar-new-caret { border-color: var(--accent); }
-
 .sidebar-new {
   margin: 8px;
   padding: 7px 10px;
@@ -1308,59 +1281,7 @@ textarea.field:focus { outline: none; border-color: var(--accent); }
 }
 .ctx-sep { height: 1px; margin: 4px 5px; background: var(--line-soft); }
 
-/* ---------- agent picker ----------
-   Grouped, filterable, and honest about which CLIs are actually installed --
-   the segmented button row it replaces could express none of that, and ran
-   out of width at four agents. */
-.agent-picker { min-width: 248px; max-height: 60vh; overflow-y: auto; }
-.agent-list { display: flex; flex-direction: column; }
-.agent-group {
-  padding: 6px 9px 3px;
-  font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--muted);
-}
-.agent-row { width: 100%; }
-.agent-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.agent-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The agent's own mark. currentColor on purpose: a highlighted row inverts to
-   the accent, and a brand-tinted glyph left behind on it would be the one
-   thing that did not follow. */
 .agent-icon { width: 15px; height: 15px; flex: none; }
-.agent-row.on .agent-row-name { font-weight: 700; }
-/* Keyboard cursor, drawn like hover so both readings agree. */
-.ctx-item.cursor:not(:disabled) { background: var(--accent); color: #fff; }
-.ctx-item.cursor:not(:disabled) .ctx-accel { color: #ffffffb8; }
-.agent-missing { color: var(--warn); }
-.ctx-item.cursor .agent-missing { color: #ffffffd0; }
-.agent-empty { padding: 8px 9px; font-size: 12px; color: var(--muted); }
-/* The way back to agents that are not installed: quiet, because the list
-   above it is the answer in the ordinary case. */
-.agent-more { color: var(--muted); font-size: 12px; }
-/* .ctx-item sets display: flex, which outranks the UA sheet's [hidden] rule --
-   so the footer stayed on screen reading "0 not installed" whenever there was
-   nothing to reveal. Scoped here rather than fought at every call site. */
-.agent-picker [hidden] { display: none; }
-.agent-filter {
-  padding: 5px 9px; margin-bottom: 2px;
-  border-bottom: 1px solid var(--line-soft);
-  font-family: var(--font-mono); font-size: 12px; color: var(--ink);
-}
-.agent-filter-text.empty { color: var(--muted); font-family: var(--font-ui, inherit); }
-
-/* A field that opens a picker rather than taking typing. Sized like input.field
-   so the dialog's rows stay on one grid. */
-.field-select {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--line); border-radius: 5px;
-  background: var(--bg); color: var(--ink);
-  font: inherit; font-size: var(--size-ui);
-  cursor: default; text-align: left;
-}
-.field-select:hover { border-color: var(--accent); }
-.field-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.field-select-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.field-select-caret { flex: none; color: var(--muted); }
 
 /* ---------- sidebar filter (wireframe B10) ---------- */
 .sb-find {
@@ -2309,3 +2230,16 @@ select.field {
 .phone-qr { flex: none; image-rendering: pixelated; border-radius: 4px; }
 .phone-device { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .phone-error { color: var(--err); }
+
+/* C1 agent choices, shared with the phone form. */
+.session-agent-choices { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.session-agent-choices [hidden] { display: none; }
+.session-agent-choices .session-agent-choice {
+  width: 40px; height: 40px; padding: 0; display: inline-grid; place-items: center;
+  border: 1px solid var(--line);
+}
+.session-agent-choice svg { width: 20px; height: 20px; }
+.session-agent-choices .session-agent-choice[aria-pressed="true"] {
+  border-color: var(--accent); background: var(--accent-soft);
+}
+.session-agent-choice.missing svg { opacity: 0.55; }

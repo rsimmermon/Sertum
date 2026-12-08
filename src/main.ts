@@ -639,7 +639,10 @@ ipcMain.handle(
   (
     _e,
     { cwd, branch, copyIncludes }: { cwd: string; branch: string; copyIncludes: boolean },
-  ) => provisionWorktree(cwd, branch, copyIncludes),
+  ) => {
+    const { worktreeBase, worktreeBootstrap } = getSettings();
+    return provisionWorktree(cwd, branch, { base: worktreeBase, copyIncludes, bootstrap: worktreeBootstrap });
+  },
 );
 ipcMain.handle('diff:read', (_e, cwd: string) => readDiff(cwd));
 ipcMain.handle(
@@ -798,6 +801,7 @@ ipcMain.handle(
 ipcMain.handle('chat:queue-remove', (_e, p: { id: string; messageId: number }) =>
   daemon.request('chat/queue-remove', p),
 );
+ipcMain.handle('agent:login', (_e, id: string) => daemon.request('agent/login', { id }));
 ipcMain.handle('mcp:list', (_e, id: string) => daemon.request('mcp/list', id));
 ipcMain.handle(
   'mcp:action',

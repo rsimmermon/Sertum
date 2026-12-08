@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { getSettings } from './settings';
 import type {
+  SessionCheckout,
+  WorktreeBase,
   WorktreeInfo,
   WorktreeInventory,
   WorktreeProvisionResult,
@@ -46,6 +47,16 @@ export async function readWorktrees(
     worktrees,
     includeFile: includeFileFor(root),
   };
+}
+
+/** C1 only needs paths and branch names, without scanning the worktrees. */
+export async function sessionCheckout(cwd: string): Promise<SessionCheckout | null> {
+  const root = await mainRepoRoot(cwd);
+  if (!root) return null;
+  const worktrees = (await listWorktrees(root))
+    .filter((entry) => !samePath(entry.path, root) && !entry.prunable)
+    .map((entry) => ({ path: entry.path, branch: entry.branch }));
+  return { root, worktrees };
 }
 
 /**
@@ -184,12 +195,22 @@ function slug(branch: string): string {
 export async function provisionWorktree(
   cwd: string,
   branch: string,
-  copyIncludes: boolean,
+  options: { base: WorktreeBase; copyIncludes?: boolean; bootstrap?: string; skipHooks?: boolean },
 ): Promise<WorktreeProvisionResult> {
   const root = await mainRepoRoot(cwd);
   if (!root) return { ok: false, reason: 'Not inside a git repository.' };
 
-  const target = path.join(managedRoot(), path.basename(root), slug(branch));
+  // Validate before deriving a filesystem name or passing a git argument.
+  try {
+    if (branch.startsWith('-') || branch.startsWith('@{-')) throw new Error('Invalid branch');
+    await run('git', ['check-ref-format', '--branch', branch], { cwd: root, timeout: 3_000 });
+  } catch {
+    return { ok: false, reason: 'Enter a valid Git branch name.' };
+  }
+
+  const folder = slug(branch);
+  if (folder === '.' || folder === '..') return { ok: false, reason: 'Enter a different branch name.' };
+  const target = path.join(managedRoot(), path.basename(root), folder);
 
   const existing = await listWorktrees(root);
   const hit = existing.find(
@@ -219,14 +240,15 @@ export async function provisionWorktree(
     const known = await branchExists(root, branch);
     const args = known
       ? ['-C', root, 'worktree', 'add', target, branch]
-      : ['-C', root, 'worktree', 'add', '-b', branch, target, ...(await startPoint(root))];
+      : ['-C', root, 'worktree', 'add', '-b', branch, target, ...(await startPoint(root, options.base))];
+    if (options.skipHooks) args.unshift('-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'));
     await run('git', args, { timeout: 60_000 });
   } catch (err) {
     return { ok: false, reason: gitMessage(err) };
   }
 
-  const copied = copyIncludes ? await copyIncludes_(root, target) : [];
-  const bootstrap = await runBootstrap(target);
+  const copied = options.copyIncludes ? await copyIncludes_(root, target) : [];
+  const bootstrap = options.bootstrap ? await runBootstrap(target, options.bootstrap) : undefined;
   return { ok: true, path: target, reused: false, copied, bootstrap };
 }
 
@@ -240,8 +262,8 @@ export async function provisionWorktree(
  * unresolvable remote falls back to git's default rather than failing the
  * whole provision over a preference.
  */
-async function startPoint(root: string): Promise<string[]> {
-  if (getSettings().worktreeBase !== 'fresh') return [];
+async function startPoint(root: string, base: WorktreeBase): Promise<string[]> {
+  if (base !== 'fresh') return [];
   try {
     const { stdout } = await run(
       'git',
@@ -264,8 +286,8 @@ async function startPoint(root: string): Promise<string[]> {
  * and telling the user their install step failed is more useful than
  * discarding a working checkout over it.
  */
-async function runBootstrap(target: string): Promise<string | undefined> {
-  const command = getSettings().worktreeBootstrap.trim();
+async function runBootstrap(target: string, configuredCommand: string): Promise<string | undefined> {
+  const command = configuredCommand.trim();
   if (!command) return undefined;
   try {
     await run(command, [], {

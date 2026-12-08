@@ -28,6 +28,25 @@ the approval bar does write a rule, and is allowed because Full Access already
 reaches further. Snapshots leave without `command` and `args`, which on a Claude
 session carry the whole hooks blob on every update.
 
+New Session asks the selected PC which CLIs it detects and shows their icons.
+Show all reveals the remaining agents. The folder browser starts with the
+selected path or shows Home and the filesystem roots. It lists directories
+only. For a Git folder, the sheet can start in the selected checkout, an
+existing worktree of the same repository, or a new managed worktree for a
+named branch. Phone provisioning skips Git hooks, desktop bootstrap commands
+and copying ignored files. An isolated start uses `session/create-isolated`
+so an older gateway cannot silently start in the original checkout.
+
+The shared chat composer handles `/login` outside the prompt queue. The
+gateway derives the sign-in target from the session id. Codex requests a
+device code from its app server and opens the verification page on the phone.
+Claude and Grok launch their native CLI sign-in on the host PC.
+
+A Pixel 9 Pro emulator test paired with a temporary gateway, exercised the
+detected-agent filter and Show all, and started Claude sessions in both a
+pre-existing Git worktree and a newly provisioned one. The same run checked
+the login dialog with a fixture device code.
+
 Thumbnails of attachments still need Electron's `nativeImage`, so a phone previews
 only what it uploaded in this run of the app.
 

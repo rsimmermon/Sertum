@@ -149,6 +149,7 @@ const api: SertumApi = {
   onGatewayChanged: (cb) => on<GatewayStatus>('gateway:changed', cb),
   submitChatMessage: (id: string, text: string, attachments: ChatAttachment[] = []) =>
     ipcRenderer.invoke('chat:submit', { id, text, attachments }),
+  startAgentLogin: (id) => ipcRenderer.invoke('agent:login', id),
   listMcpServers: (id: string) => ipcRenderer.invoke('mcp:list', id),
   manageMcpServer: (id, name, action) =>
     ipcRenderer.invoke('mcp:action', { id, name, action }),

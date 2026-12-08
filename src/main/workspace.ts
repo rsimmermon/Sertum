@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { DirectoryInfo } from '../shared/types';
+import type { DirectoryInfo, FolderListing } from '../shared/types';
 
 const run = promisify(execFile);
 
@@ -55,6 +55,37 @@ export async function inspectDirectory(dir: string): Promise<DirectoryInfo> {
   }
 
   return info;
+}
+
+/** Browse one level at a time on a paired PC, without returning files. */
+export async function browseFolders(dir: string | null): Promise<FolderListing> {
+  if (dir === null) {
+    const roots = process.platform === 'win32'
+      ? Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => letter + ':\\')
+      : ['/'];
+    const checks = await Promise.all(roots.map(async (root) =>
+      (await fs.promises.stat(root).catch(() => null))?.isDirectory() ? root : null));
+    return {
+      path: null,
+      parent: null,
+      directories: [
+        { name: 'Home', path: os.homedir() },
+        ...checks.flatMap((root) => root ? [{ name: root, path: root }] : []),
+      ],
+    };
+  }
+  const resolved = await fs.promises.realpath(dir);
+  if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(resolved)) {
+    throw new Error('Choose a folder on a local drive.');
+  }
+
+  const entries = await fs.promises.readdir(resolved, { withFileTypes: true });
+  const parent = path.dirname(resolved);
+  const directories = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => ({ name: entry.name, path: path.join(resolved, entry.name) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { path: resolved, parent: parent === resolved ? null : parent, directories };
 }
 
 export function expandHome(p: string): string {

@@ -27,6 +27,7 @@ const results: Record<string, unknown> = {
   'upload/finish': { path: 'C:\\spool\\up-1\\a.png', name: 'a.png', size: 1, kind: 'image' },
   'session/list': [{ id: 's', command: 'claude', args: ['--settings', 'secret-hooks'], label: 'x' }],
   'session/create': { id: 'new', command: 'claude', args: ['--settings', 'secret-hooks'] },
+  'session/create-isolated': { id: 'isolated', command: 'claude', args: ['--settings', 'secret-hooks'] },
 };
 function dispatch(method: string, params: unknown): unknown {
   calls.push({ method, params });
@@ -375,6 +376,26 @@ test('starting a session can name an agent, a folder and a label, and nothing el
     assert.equal((await live.request('session/create', spec)).ok, false, JSON.stringify(spec));
   }
   assert.equal(calls.length, before);
+});
+
+test('isolated starts rebuild the worktree choice and redact process details', async () => {
+  const answer = await live.request('session/create-isolated', {
+    agent: 'claude', cwd: dir, command: 'other.exe',
+    isolation: { kind: 'new', branch: '  feature/mobile  ', bootstrap: 'untrusted' },
+  });
+  assert.equal(answer.ok, true);
+  assert.deepEqual(calls.at(-1), {
+    method: 'session/create-isolated',
+    params: { agent: 'claude', cwd: dir, isolation: { kind: 'new', branch: 'feature/mobile' } },
+  });
+  assert.deepEqual(answer.result, { id: 'isolated', command: '', args: [] });
+  const before = calls.length;
+  assert.equal((await live.request('session/create-isolated', { agent: 'claude', cwd: dir })).ok, false);
+  assert.equal((await live.request('folder/list', 'relative')).ok, false);
+  assert.equal((await live.request('agent/login', { id: 's', phone: false })).ok, false);
+  assert.equal(calls.length, before);
+  assert.equal((await live.request('agent/login', 's')).ok, true);
+  assert.deepEqual(calls.at(-1), { method: 'agent/login', params: { id: 's', phone: true } });
 });
 
 test('a phone attaches only what it uploaded itself', async () => {

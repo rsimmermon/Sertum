@@ -44,7 +44,6 @@ import {
   permissionModeAvailability,
   permissionModeLabel,
 } from './permission-mode';
-import { noteAgentAvailability, openAgentPicker } from './agent-picker';
 import {
   DEFAULT_SETTINGS,
   PANE_COUNT,
@@ -222,7 +221,6 @@ export class App {
     titlebarText: qs('#titlebar-text'),
     splitter: qs('#splitter'),
     sidebarNew: qs('#sidebar-new'),
-    sidebarNewAgent: qs('#sidebar-new-agent') as HTMLButtonElement,
     openSettings: qs('#open-settings'),
     paneStop: qs('#pane-stop') as HTMLButtonElement,
     paneInfo: qs('#pane-info') as HTMLButtonElement,
@@ -271,18 +269,6 @@ export class App {
     setInterval(() => this.renderSidebar(), 30_000);
 
     this.el.sidebarNew.onclick = () => void this.promptNewSession();
-    // The caret names the agent up front; the button itself repeats the last
-    // one, which is the common case and stays a single click.
-    this.el.sidebarNewAgent.onclick = () => {
-      // No `current`: this list starts a session rather than editing a
-      // value, so nothing in it is already chosen. The face of the split
-      // button is where "the one you used last" lives.
-      void openAgentPicker(this.el.sidebarNewAgent, {
-        onManage: () => void this.promptSettings(),
-      }).then((agent) => {
-        if (agent) void this.promptNewSession(undefined, { agent });
-      });
-    };
     this.installFilter();
     this.el.openSettings.onclick = () => void this.promptSettings();
     this.el.paneStop.onclick = () => {
@@ -467,8 +453,6 @@ export class App {
     preset?: {
       cwd?: string;
       isolation?: 'main' | 'new' | 'existing';
-      /** Chosen from the split button, so the dialog does not ask again. */
-      agent?: AgentKind;
     },
   ): Promise<void> {
     const startCwd =
@@ -482,7 +466,7 @@ export class App {
       agentBackground: this.settings.agentBackground,
       presetLabel,
       presetIsolation: preset?.isolation,
-      presetAgent: preset?.agent,
+      adapterStatus: this.adapters,
     });
     if (!snapshot) return;
     this.lastCwd = snapshot.cwd;
@@ -2592,7 +2576,6 @@ export class App {
       // The picker lists what this machine can run, and has to be right on
       // its first paint -- so it reads this poll's answer rather than
       // starting its own round trip when it opens.
-      noteAgentAvailability(this.adapters);
       this.renderStatus();
     } catch {
       this.adapters = null;

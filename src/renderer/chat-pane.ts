@@ -38,6 +38,7 @@ import {
   permissionModeLabel,
 } from './permission-mode';
 import { appendMessageText } from './message-text';
+import { openAgentLogin } from './agent-login';
 import { openMcpDialog } from './mcp-dialog';
 
 const api = window.sertum;
@@ -1018,6 +1019,12 @@ export class ChatPane {
     const text = this.input.value.replace(/\s+$/, '');
     const attachments = [...this.attachments];
     if ((!text && !attachments.length) || this.input.disabled || this.submitting) return;
+    if (text === '/login' && !attachments.length) {
+      this.input.value = '';
+      this.paintAction();
+      openAgentLogin(this.session);
+      return;
+    }
     if (text === '/mcp' && !attachments.length && hasStructuredTransport(this.session)) {
       const available = sessionCapability(
         this.session,

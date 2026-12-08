@@ -1,4 +1,4 @@
-import type { AgentCapabilities, AgentKind, SessionSnapshot, SessionSpec } from '@desktop/shared/types';
+import type { AgentCapabilities, AgentKind, SessionSnapshot, SessionSpec, SessionIsolation } from '@desktop/shared/types';
 import { Connection, type ConnectionState, type PairedPc } from './connection';
 import type { PairingOffer } from './pairing';
 
@@ -176,8 +176,9 @@ export class Fleet {
     for (const session of sessions) this.owners.set(session.id, { pcId, cwd: session.cwd });
   }
 
-  async createSession(pcId: string, spec: Partial<SessionSpec>): Promise<SessionSnapshot> {
-    const made = await this.callOn<SessionSnapshot>(pcId, 'session/create', spec);
+  async createSession(pcId: string, spec: Partial<SessionSpec> & { isolation?: SessionIsolation }): Promise<SessionSnapshot> {
+    const method = spec.isolation ? 'session/create-isolated' : 'session/create';
+    const made = await this.callOn<SessionSnapshot>(pcId, method, spec);
     this.owners.set(made.id, { pcId, cwd: made.cwd });
     return made;
   }

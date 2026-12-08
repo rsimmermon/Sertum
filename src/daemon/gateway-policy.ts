@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ChatAttachment, SessionSnapshot } from '../shared/types';
+import type { ChatAttachment, SessionIsolation, SessionSnapshot } from '../shared/types';
 
 /**
  * What a paired phone may ask of the daemon.
@@ -13,6 +13,11 @@ import type { ChatAttachment, SessionSnapshot } from '../shared/types';
 export const GATEWAY_METHODS: ReadonlySet<string> = new Set([
   'session/list',
   'session/create',
+  'session/create-isolated',
+  'session/checkout',
+  'folder/list',
+  'agent/availability',
+  'agent/login',
   'session/kill',
   'session/remove',
   'session/interrupt-turn',
@@ -77,14 +82,22 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export function localFolder(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 4096 || !path.isAbsolute(value) ||
+      (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(value))) {
+    throw new Error('Choose a full local folder path.');
+  }
+  return path.resolve(value);
+}
+
 /**
- * `session/create` from a phone names an agent and a folder and nothing else.
+ * Build a phone start from its allowed fields, including any worktree choice.
  *
  * The fabric's spec can also name the executable and its arguments, which from
  * here would be running anything at all without asking an agent to. They are
  * rebuilt rather than filtered, so a field added to the spec later stays out.
  */
-function startSpec(params: unknown): { agent: string; cwd: string; label?: string } {
+function startSpec(params: unknown, isolated: boolean) {
   const p = asRecord(params);
   if (typeof p.agent !== 'string' || !STARTABLE_AGENTS.has(p.agent)) {
     throw new Error('A session started from a phone has to be Claude, Codex or Grok.');
@@ -92,15 +105,29 @@ function startSpec(params: unknown): { agent: string; cwd: string; label?: strin
   if (typeof p.cwd !== 'string' || !path.isAbsolute(p.cwd)) {
     throw new Error('A session needs a full folder path.');
   }
+  const cwd = isolated ? localFolder(p.cwd) : p.cwd;
   let isFolder = false;
   try {
-    isFolder = fs.statSync(p.cwd).isDirectory();
+    isFolder = fs.statSync(cwd).isDirectory();
   } catch {
     // Reported below in the same words.
   }
   if (!isFolder) throw new Error('That folder does not exist on this PC.');
-  const spec: { agent: string; cwd: string; label?: string } = { agent: p.agent, cwd: p.cwd };
+  const spec: { agent: string; cwd: string; label?: string; isolation?: SessionIsolation } = {
+    agent: p.agent, cwd,
+  };
   if (typeof p.label === 'string' && p.label.trim()) spec.label = p.label.trim().slice(0, MAX_LABEL);
+  if (isolated) {
+    const iso = asRecord(p.isolation);
+    if (iso.kind === 'existing') {
+      spec.isolation = { kind: 'existing', path: localFolder(iso.path) };
+    } else if (iso.kind === 'new' && typeof iso.branch === 'string' &&
+               iso.branch.trim() && iso.branch.length <= 200) {
+      spec.isolation = { kind: 'new', branch: iso.branch.trim() };
+    } else {
+      throw new Error('Choose a worktree or enter a branch name.');
+    }
+  }
   return spec;
 }
 
@@ -147,7 +174,16 @@ export function admit(method: string, params: unknown, files: DeviceFiles): unkn
   if (!GATEWAY_METHODS.has(method)) throw new Error(`A phone cannot use ${method}.`);
   switch (method) {
     case 'session/create':
-      return startSpec(params);
+      return startSpec(params, false);
+    case 'session/create-isolated':
+      return startSpec(params, true);
+    case 'session/checkout':
+      return localFolder(params);
+    case 'folder/list':
+      return params === null ? null : localFolder(params);
+    case 'agent/login':
+      if (typeof params !== 'string') throw new Error('Choose a session to sign in.');
+      return { id: params, phone: true };
     case 'chat/submit':
       return submission(params, files);
     case 'mcp/action':
@@ -185,7 +221,9 @@ export function phoneSnapshot(session: SessionSnapshot): SessionSnapshot {
 /** Applied to everything on its way out, so no path to a phone can miss it. */
 export function outgoing(method: string, result: unknown): unknown {
   if (method === 'session/list') return (result as SessionSnapshot[]).map(phoneSnapshot);
-  if (method === 'session/create') return phoneSnapshot(result as SessionSnapshot);
+  if (method === 'session/create' || method === 'session/create-isolated') {
+    return phoneSnapshot(result as SessionSnapshot);
+  }
   return result;
 }
 

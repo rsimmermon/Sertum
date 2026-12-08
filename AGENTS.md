@@ -1270,9 +1270,13 @@ any change to it:
   Terminal bytes, settings, stored rules, discovery and repairs stay on the PC.
   `gateway/*` lives in `sertumd.ts`, outside the fabric, so a phone cannot reach it
   whatever that list says.
-- **Params are rebuilt, not trusted.** `session/create` takes an agent, a folder and
-  a label, never a command or arguments, since those would run anything at all
-  without asking an agent to. A phone attaches only files it uploaded itself.
+- **Params are rebuilt, not trusted.** Phone session creation takes an agent,
+  a folder and a label. An isolated start uses its own method and adds a branch
+  name or a worktree belonging to the selected repository. A phone supplies no
+  executable, arguments, hooks or bootstrap commands. A phone attaches only
+  files it uploaded itself. Folder browsing lists directories one level at a time.
+  The session's `/login` command uses the agent's own sign-in on the host or
+  Codex device authorization.
 - **The address proves nothing.** A phone pins the daemon's key from the QR code,
   over TLS 1.3, and proves itself by signing a fresh nonce with a key held in the
   Android Keystore. The PC stores public keys, so its files hold nothing a thief

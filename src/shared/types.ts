@@ -1443,7 +1443,27 @@ export interface GatewayPairing {
 }
 
 /** The surface exposed to the renderer through the preload bridge. */
+export interface FolderListing {
+  path: string | null;
+  parent: string | null;
+  directories: Array<{ name: string; path: string }>;
+}
+
+export interface SessionCheckout {
+  root: string;
+  worktrees: Array<{ path: string; branch: string | null }>;
+}
+
+export type SessionIsolation =
+  | { kind: 'existing'; path: string }
+  | { kind: 'new'; branch: string };
+
+export type AgentLoginResult =
+  | { kind: 'host' }
+  | { kind: 'browser'; url: string; code?: string };
+
 export interface SertumApi {
+  startAgentLogin(id: string): Promise<AgentLoginResult>;
   /** Another client ended a session this window may be showing. */
   onSessionRemoved(cb: (event: SessionRemovedEvent) => void): () => void;
   gatewayStatus(): Promise<GatewayStatus>;

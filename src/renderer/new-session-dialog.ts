@@ -1,12 +1,12 @@
 import type {
+  AdapterStatus,
   AgentCapabilities,
   AgentKind,
   DirectoryInfo,
   ManagedAgent,
   SessionSnapshot,
 } from '../shared/types';
-import { openAgentPicker } from './agent-picker';
-import { agentIcon } from './agent-icon';
+import { SESSION_AGENTS, sessionAgentChoices } from './session-agent-choices';
 import { agentName } from './chips';
 import { openCodexRecovery } from './codex-recovery';
 
@@ -51,11 +51,7 @@ export interface NewSessionOptions {
   presetLabel?: string;
   /** Opens with this isolation already chosen, as C9's New worktree does. */
   presetIsolation?: Isolation;
-  /**
-   * Opens with this agent already chosen -- what the sidebar's split button
-   * passes when you pick one from its list, so the choice is not made twice.
-   */
-  presetAgent?: AgentKind;
+  adapterStatus?: AdapterStatus | null;
 }
 
 export function openNewSessionDialog(
@@ -67,13 +63,20 @@ export function openNewSessionDialog(
     startCwd,
     presetLabel,
     presetIsolation,
-    presetAgent,
+    adapterStatus,
   } = opts;
   return new Promise((resolve) => {
-    let agent: AgentKind =
-      presetAgent ??
-      (localStorage.getItem(LAST_AGENT_KEY) as AgentKind | null) ??
-      'claude';
+    const agents = [...SESSION_AGENTS, 'shell'] as const;
+    const last = agents.find((kind) => kind === localStorage.getItem(LAST_AGENT_KEY));
+    const fromStatus = (status: AdapterStatus) => ({
+      claude: status.claude.binaryFound,
+      codex: status.codex.binaryFound,
+      grok: status.grok.binaryFound,
+      shell: true,
+    });
+    const available = adapterStatus && fromStatus(adapterStatus);
+    let agent: AgentKind = last ?? 'claude';
+    if (available && !available[agent]) agent = agents.find((kind) => available[kind]) ?? 'shell';
     let cwd = startCwd;
     let info: DirectoryInfo | null = null;
     let labelEdited = Boolean(presetLabel);
@@ -133,32 +136,17 @@ export function openNewSessionDialog(
       recentsWrap.append(chips);
     }
 
-    // --- agent -------------------------------------------------------------
-    // One row that opens the catalogue, rather than a button per agent: the
-    // segmented row could not survive the list growing, and could not say
-    // which agents are actually installed. See agent-picker.ts.
-    const agentButton = el('button', 'field-select') as HTMLButtonElement;
-    agentButton.type = 'button';
-
-    const drawAgent = () => {
-      const name = el('span', 'field-select-name');
-      name.textContent = agentName(agent);
-      const caret = el('span', 'field-select-caret');
-      caret.textContent = '⌄';
-      agentButton.replaceChildren(agentIcon(agent), name, caret);
-      agentButton.title = 'Agent: ' + agentName(agent) + ' — click to change';
-    };
-
-    agentButton.onclick = () => {
-      void openAgentPicker(agentButton, { current: agent }).then((picked) => {
-        if (!picked || picked === agent) return;
-        agent = picked;
-        drawAgent();
-        syncRemoteControl();
-        if (!labelEdited) labelInput.value = suggestLabel();
-      });
-    };
-    drawAgent();
+    let agentEdited = false;
+    const agentChoices = sessionAgentChoices(agents, () => agent, (picked) => {
+      agent = picked;
+      syncRemoteControl();
+      if (!labelEdited) labelInput.value = suggestLabel();
+    });
+    agentChoices.element.addEventListener('click', () => { agentEdited = true; });
+    if (available) agentChoices.setAvailability(available, true);
+    void api.adapterStatus().then((status) => {
+      if (overlay.isConnected) agentChoices.setAvailability(fromStatus(status), agentEdited);
+    }).catch(() => { /* Keep the last known availability. */ });
 
     // --- label -------------------------------------------------------------
     const labelInput = document.createElement('input');
@@ -301,7 +289,7 @@ export function openNewSessionDialog(
       folderNote,
       recentsWrap,
       labelEl('AGENT'),
-      agentButton,
+      agentChoices.element,
       remoteWrap,
       labelEl('ISOLATION'),
       isoSeg,
@@ -515,7 +503,8 @@ export function openNewSessionDialog(
     }
 
     function onKey(e: KeyboardEvent): void {
-      if (e.key === 'Enter' && !create.hasAttribute('disabled')) {
+      if (e.key === 'Enter' && !agentChoices.element.contains(e.target as Node) &&
+          !create.hasAttribute('disabled')) {
         e.preventDefault();
         void done();
       }
